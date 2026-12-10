@@ -18,6 +18,8 @@
 #include "HeterogeneousCore/AlpakaCore/interface/alpaka/stream/FixedQueueEDProducer.h"
 #include "HeterogeneousCore/AlpakaInterface/interface/config.h"
 #include "L1TriggerScouting/JetTagging/plugins/alpaka/TransformKernel.h"
+#include "FWCore/MessageLogger/interface/MessageLogger.h"
+#include "PhysicsTools/ONNXRuntime/interface/Backend.h"
 #include "PhysicsTools/ONNXRuntimeAlpaka/interface/TensorCollection.h"
 #include "PhysicsTools/ONNXRuntimeAlpaka/interface/alpaka/AlpakaSession.h"
 #include "PerfTools/Perfetto/interface/CMSSWPerfettoTrace.h"
@@ -42,12 +44,14 @@ namespace ALPAKA_ACCELERATOR_NAMESPACE::l1sc {
           vertex_token_{consumes(params.getParameter<edm::InputTag>("vertices"))},
           vertex_bx_lookup_token_{consumes(params.getParameter<edm::InputTag>("vertexBxLookup"))},
           soft_jet_token_{produces()},
-          session_(params.getParameter<edm::FileInPath>("model").fullPath()),//, cms::Ort::Backend::tensorRT),
+          backend_{cms::Ort::parseBackend(params.getParameter<std::string>("backend"))},
+          session_(params.getParameter<edm::FileInPath>("model").fullPath(), backend_),
           max_batch_size_{params.getParameter<uint32_t>("maxBatchSize")} {}
 
     static void fillDescriptions(edm::ConfigurationDescriptions& descriptions) {
       edm::ParameterSetDescription desc;
       desc.add<edm::FileInPath>("model");
+      desc.add<std::string>("backend", "tensorrt");
       desc.add<edm::InputTag>("pf");
       desc.add<edm::InputTag>("clusters");
       desc.add<edm::InputTag>("jetBxLookup");
@@ -55,6 +59,22 @@ namespace ALPAKA_ACCELERATOR_NAMESPACE::l1sc {
       desc.add<edm::InputTag>("vertexBxLookup");
       desc.add<uint32_t>("maxBatchSize", 1);
       descriptions.addWithDefaultLabel(desc);
+    }
+
+    void beginStream(edm::StreamID id, Queue queue) override {
+      // Create the ONNX Runtime session on this producer's fixed Alpaka queue.
+      // The selected execution provider is set by the "backend" parameter.
+      session_.bind(queue);
+
+      if (session_.usedCudaFallback()) {
+        edm::LogWarning("SoftJetIdONNX")
+            << "Stream " << id.value() << ": " << cms::Ort::backendName(backend_)
+            << " initialization failed, running on the CUDA fallback execution provider";
+      } else {
+        edm::LogInfo("SoftJetIdONNX")
+            << "Stream " << id.value() << ": using " << cms::Ort::backendName(backend_)
+            << " execution provider";
+      }
     }
 
     void produce(device::Event& event, const device::EventSetup& event_setup) override {
@@ -115,6 +135,8 @@ namespace ALPAKA_ACCELERATOR_NAMESPACE::l1sc {
     const device::EDGetToken<BxLookupDevice> vertex_bx_lookup_token_;
     // put ml output into event
     const device::EDPutToken<SoftJetOutputDeviceTensor> soft_jet_token_;
+    // ONNX Runtime execution provider selected by the "backend" parameter
+    const cms::Ort::Backend backend_;
     // ONNX Runtime session bound to the module queue
     ort::AlpakaSession session_;
     // batch size for the inference

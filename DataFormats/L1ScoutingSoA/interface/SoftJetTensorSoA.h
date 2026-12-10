@@ -7,7 +7,7 @@
 #include "DataFormats/SoATemplate/interface/SoACommon.h"
 #include "DataFormats/SoATemplate/interface/SoALayout.h"
 
-#define NUM_CANDIDATES_PER_JET 32
+#define NUM_CANDIDATES_PER_JET 16
 
 namespace l1sc {
 
